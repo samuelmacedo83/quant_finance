@@ -108,7 +108,7 @@ for i, ticker in enumerate(tickers, start=1):
 
     progress.progress(i / len(tickers))
 
-    time.sleep(3)
+    time.sleep(1)
 
 
 df = (
