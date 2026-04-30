@@ -1,7 +1,9 @@
 import time
+import pandas as pd
 import streamlit as st
+import yfinance as yf
 
-from raspagem_prod import rsi_same_day_signal
+from raspagem_prod import download_close_history, append_today_price, compute_rsi
 
 
 st.set_page_config(page_title="RSI", layout="wide")
@@ -30,6 +32,22 @@ tickers = [
     "SAPR11.SA",
 ]
 
+
+def get_current_price_yahoo(ticker: str) -> float:
+    stock = yf.Ticker(ticker)
+    info = stock.fast_info
+
+    price = info.get("last_price") or info.get("lastPrice")
+
+    if price is None:
+        hist = stock.history(period="1d")
+        if hist.empty:
+            raise ValueError(f"Não consegui obter preço atual para {ticker}")
+        price = hist["Close"].iloc[-1]
+
+    return float(price)
+
+
 rows = []
 
 progress = st.progress(0)
@@ -39,22 +57,39 @@ for i, ticker in enumerate(tickers, start=1):
     status.write(f"Buscando {ticker}...")
 
     try:
-        result = rsi_same_day_signal(
+        df_price = download_close_history(
             ticker=ticker,
-            buy_below=40,
-            sell_above=70,
-            rsi_period=14,
             start="2026-01-01",
             auto_adjust=True,
         )
 
+        current_price = get_current_price_yahoo(ticker)
+
+        df_price = append_today_price(
+            df=df_price,
+            today_price=current_price,
+        )
+
+        df_price["RSI"] = compute_rsi(df_price["Close"], period=14)
+
+        last_idx = df_price.index[-1]
+        last_price = float(df_price.loc[last_idx, "Close"])
+        last_rsi = float(df_price.loc[last_idx, "RSI"])
+
+        if last_rsi < 40:
+            signal = "BUY"
+        elif last_rsi > 70:
+            signal = "SELL"
+        else:
+            signal = "HOLD"
+
         rows.append(
             {
-                "ticker": result["ticker"],
-                "date": result["date"],
-                "price_same_day": round(result["price_same_day"], 2),
-                "rsi_same_day": round(result["rsi_same_day"], 2),
-                "signal": result["signal"],
+                "ticker": ticker,
+                "date": str(last_idx.date()),
+                "price_same_day": round(last_price, 2),
+                "rsi_same_day": round(last_rsi, 2),
+                "signal": signal,
                 "error_reason": None,
             }
         )
@@ -73,12 +108,11 @@ for i, ticker in enumerate(tickers, start=1):
 
     progress.progress(i / len(tickers))
 
-    # delay maior para evitar bloqueio
-    time.sleep(1)
+    time.sleep(3)
+
 
 df = (
-    __import__("pandas")
-    .DataFrame(rows)
+    pd.DataFrame(rows)
     .assign(
         signal_order=lambda x: x["signal"]
         .map({"BUY": 0, "HOLD": 1, "SELL": 2, "ERROR": 3})
